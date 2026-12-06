@@ -1,0 +1,65 @@
+name: uptime
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      urls:
+        description: "Adresy spacja; puste = domyslne trzy strony"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sprawdz:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      WEJSCIE: ${{ inputs.urls }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Sprawdz strony
+        shell: bash
+        run: |
+          set -uo pipefail
+          urls="${WEJSCIE:-}"
+          if [ -z "$urls" ]; then
+            urls="https://panstwamiasta.com.pl https://granitycieslak.pl https://datamajster.pl"
+          fi
+          fail=0
+          for u in $urls; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 25 --retry 2 --retry-delay 3 -L "$u" || echo 000)
+            echo "$u -> $code"
+            if [ "$code" != "200" ]; then
+              echo "::error::$u odpowiedzialo $code"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: Otworz issue przy awarii
+        if: failure()
+        shell: bash
+        run: |
+          set -uo pipefail
+          body=$(printf 'Wykryto awarie %s.\n\nRun: %s\n\nTen issue zamknie sie automatycznie, gdy wszystkie strony wroca do 200.' "$(date -u '+%Y-%m-%d %H:%M UTC')" "$RUN_URL")
+          istnieje=$(gh issue list --repo "$REPO" --label monitoring --state open --json number -q '.[0].number' 2>/dev/null || true)
+          if [ -n "$istnieje" ]; then
+            gh issue comment "$istnieje" --repo "$REPO" --body "Nadal nie odpowiada ($(date -u '+%Y-%m-%d %H:%M UTC')). Run: $RUN_URL"
+          else
+            gh issue create --repo "$REPO" --label monitoring --title "Monitoring: strona nie odpowiada" --body "$body"
+          fi
+
+      - name: Zamknij issue po powrocie
+        if: success()
+        shell: bash
+        run: |
+          set -uo pipefail
+          for n in $(gh issue list --repo "$REPO" --label monitoring --state open --json number -q '.[].number'); do
+            gh issue close "$n" --repo "$REPO" --comment "Wszystkie strony odpowiadaja 200 - zamykam ($(date -u '+%Y-%m-%d %H:%M UTC'))."
+          done

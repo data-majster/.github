@@ -33,8 +33,15 @@ jobs:
           fi
           fail=0
           for u in $urls; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -m 25 --retry 2 --retry-delay 3 -L "$u" || echo 000)
+            # LiteSpeed na datamajster.pl odrzuca puste User-Agent (429) — udajemy przegladarke.
+            UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+            code=$(curl -s -o /dev/null -A "$UA" -w '%{http_code}' -m 25 --retry 2 --retry-delay 3 -L "$u" || echo 000)
             echo "$u -> $code"
+            # 429 = limit botow hostingu, nie awaria strony
+            if [ "$code" = "429" ]; then
+              echo "::warning::$u -> 429 (limit botow), nie licze jako awarie"
+              continue
+            fi
             if [ "$code" != "200" ]; then
               echo "::error::$u odpowiedzialo $code"
               fail=1
